@@ -116,3 +116,9 @@ create policy "commenter" on public.comments for insert with check (auth.uid() =
 create policy "proposer un vote" on public.decisions for insert with check (auth.uid() = author_id);
 create policy "voter une fois" on public.votes for insert with check (auth.uid() = user_id);
 create policy "publier entraide" on public.help_posts for insert with check (auth.uid() = author_id);
+
+-- Accès API (les règles RLS ci-dessus restent le vrai verrou de sécurité)
+grant select on public.profiles, public.projects, public.project_members, public.discussions,
+  public.comments, public.decisions, public.votes, public.help_posts to anon, authenticated;
+grant insert, update, delete on public.profiles, public.projects, public.project_members,
+  public.discussions, public.comments, public.decisions, public.votes, public.help_posts to authenticated;
