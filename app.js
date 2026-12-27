@@ -49,9 +49,10 @@ const save = () => localStorage.setItem("karmaVillage", JSON.stringify(DB));
 const me = () => DB.users.find(u => u.id === DB.session) || null;
 
 function toast(msg){ const t=$("#toast"); t.textContent=msg; t.hidden=false; setTimeout(()=>t.hidden=true,3800); }
-function modal(html){ $("#modalCard").innerHTML=html; $("#modal").hidden=false; }
+function modal(html){ $("#modalCard").innerHTML='<button class="btn small" style="float:right" onclick="closeModal()" aria-label="Fermer">✕ Fermer</button>'+html; $("#modal").hidden=false; window.scrollTo({top:0}); }
 function closeModal(){ $("#modal").hidden=true; }
 $("#modal").addEventListener("click", e => { if(e.target.id==="modal") closeModal(); });
+document.addEventListener("keydown", e => { if(e.key==="Escape") closeModal(); });
 
 /* ---------- Coordination IA locale (gratuite, prête pour KARMA WORK AI) ---------- */
 const SKILL_WORDS = ["jardinage","construction","musique","animation","juridique","comptabilité","cuisine","communication","logistique","informatique","pédagogie","bricolage","langues","design","vidéo","agriculture","énergie","santé","transport","artisanat"];
