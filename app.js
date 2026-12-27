@@ -168,6 +168,53 @@ function profileModal(u){
 $("#authBtn").onclick = authModal;
 function requireUser(){ if(me()) return true; toast("Créez votre compte gratuit pour participer."); authModal(); return false; }
 
+
+/* ---------- LE VILLAGE VIVANT : jeu d'utilité (gamification éthique) ----------
+   Boucle : une quête utile par jour -> des Graines -> ton arbre grandit ->
+   le village collectif débloque de nouveaux lieux. On gagne en étant utile aux autres. */
+DB.game = DB.game || {points:0, streak:0, lastDay:"", badges:[], thanks:0, questDone:""};
+const LEVELS = [[0,"🌱 Graine"],[50,"🌿 Pousse"],[150,"🌳 Arbre"],[400,"🌲 Grand arbre"],[1000,"🌳🌳 Bosquet"],[2500,"🌲🌲🌲 Forêt"],[6000,"🏡 Village vivant"]];
+const QUESTS = [
+  "Propose une idée qui rendrait ton quartier plus juste ou plus vivant.",
+  "Offre une compétence que tu sais transmettre en 30 minutes.",
+  "Rejoins l'équipe d'un projet et présente-toi en une phrase.",
+  "Réponds à une discussion avec une proposition concrète.",
+  "Vote pour la décision qui te semble la plus utile.",
+  "Publie une demande d'aide claire : laisser les autres être utiles, c'est aussi contribuer.",
+  "Soutiens un projet qui te donne envie d'y croire."
+];
+const VILLAGE_STEPS = [[0,"Terrain vague"],[100,"Premier jardin partagé"],[300,"Atelier des compétences"],[700,"Maison commune"],[1500,"Coopérative du village"],[3000,"Écolieu vivant"]];
+function levelOf(p){ let l=LEVELS[0]; for(const x of LEVELS) if(p>=x[0]) l=x; return l; }
+function nextLevel(p){ return LEVELS.find(x=>x[0]>p) || null; }
+function questOfDay(){ const d=new Date(); const n=Math.floor((d-new Date(d.getFullYear(),0,0))/864e5); return QUESTS[n%QUESTS.length]; }
+function award(points, why){
+  const g=DB.game, t=today();
+  if(g.lastDay!==t){ const y=new Date(Date.now()-864e5).toISOString().slice(0,10); g.streak = (g.lastDay===y)? g.streak+1 : 1; g.lastDay=t; }
+  g.points+=points;
+  const badges=[[1,"Premier pas"],[100,"Main tendue"],[500,"Pilier du village"],[7,"7 jours de suite"]];
+  badges.forEach(([n,name])=>{ const val = name.includes("jours")? g.streak : g.points;
+    if(val>=n && !g.badges.includes(name)){ g.badges.push(name); setTimeout(()=>toast("🏅 Badge débloqué : "+name),600); } });
+  save(); toast("+"+points+" Graines 🌱 — "+why);
+}
+function gamePanel(){
+  const g=DB.game, lvl=levelOf(g.points), nxt=nextLevel(g.points);
+  const pct = nxt? Math.min(100, Math.round(g.points/nxt[0]*100)) : 100;
+  const village = [...VILLAGE_STEPS].reverse().find(s=>g.points>=s[0]) || VILLAGE_STEPS[0];
+  const nextVillage = VILLAGE_STEPS.find(s=>s[0]>g.points);
+  return `<section class="card" style="margin:18px 0;border:2px solid var(--lime)">
+  <div class="row" style="justify-content:space-between"><h3 style="margin:0">🎮 Le Village vivant — ton jeu d'utilité</h3>
+  <span class="tag amber">🔥 ${g.streak} jour(s) de suite</span></div>
+  <p><strong>${lvl[1]}</strong> · ${g.points} Graines 🌱 ${nxt?`· encore ${nxt[0]-g.points} pour devenir ${nxt[1]}`:"· niveau maximum !"}</p>
+  <div class="progress"><i style="width:${pct}%"></i></div>
+  <p class="muted">🏡 Ton village : <strong>${village[1]}</strong>${nextVillage?` — prochain lieu à débloquer : ${nextVillage[1]} (${nextVillage[0]} Graines)`:""}</p>
+  <div class="ai-box"><h4>⭐ Quête du jour</h4><p>${questOfDay()}</p>
+  ${g.questDone===today()?'<p><strong>Quête accomplie pour aujourd’hui. Reviens demain, ton arbre t’attend.</strong></p>'
+    :`<button class="btn small primary" onclick="completeQuest()">J’ai fait ma quête du jour (+20 Graines)</button>`}</div>
+  ${g.badges.length?`<p>${g.badges.map(b=>`<span class="tag">🏅 ${esc(b)}</span>`).join("")}</p>`:""}
+  <p class="muted">Ici, on ne gagne pas en consommant : on gagne en étant utile. Chaque projet, aide, vote et discussion fait pousser ton arbre… et le village de tout le monde.</p></section>`;
+}
+function completeQuest(){ if(!requireUser()) return; DB.game.questDone=today(); award(20,"quête du jour accomplie"); render(); }
+
 /* ---------- Vues ---------- */
 const tags = arr => (arr||[]).map(s=>`<span class="tag">${esc(s)}</span>`).join("");
 function projectCard(p){
@@ -194,6 +241,7 @@ function viewHome(){
     <div class="stat"><b>${DB.decisions.length}</b>décisions participatives</div>
     <div class="stat"><b>0 €</b>budget de lancement</div>
   </div>
+  ${gamePanel()}
   <h2 class="section">Projets à la une</h2><p class="lead">Rejoignez une équipe ou proposez votre idée : l'IA de coordination aide à trouver les bonnes compétences et les prochaines étapes.</p>
   <div class="grid">${DB.projects.slice(0,6).map(projectCard).join("")}</div>
   <h2 class="section">Comment ça marche</h2>
@@ -228,7 +276,7 @@ function newProject(){
       skills:f.get("skills").split(",").map(s=>s.trim()).filter(Boolean),team:[u.id],votes:0,author:u.name,created:today(),status:"En constitution d'équipe"};
     DB.projects.unshift(p); save();
     if(SUPABASE_ON) await sb.from("projects").insert({title:p.title,category:p.cat,city:p.city,description:p.desc,skills:p.skills,author_id:u.id,author_name:u.name});
-    closeModal(); render(); toast("Projet publié ! L'IA de coordination peut vous aider à former l'équipe."); };
+    closeModal(); award(30,"projet proposé au village"); render(); toast("Projet publié ! L'IA de coordination peut vous aider à former l'équipe."); };
 }
 function joinProject(id){ if(!requireUser()) return; const p=DB.projects.find(x=>x.id===id), u=me();
   p.team = p.team.includes(u.id) ? p.team.filter(x=>x!==u.id) : [...p.team,u.id]; save(); render();
@@ -279,7 +327,7 @@ function newDiscussion(){ if(!requireUser()) return;
 function addComment(e,id){ e.preventDefault(); if(!requireUser()) return false;
   const d=DB.discussions.find(x=>x.id===id);
   d.comments.push({author:me().name,body:new FormData(e.target).get("body").trim(),created:today()});
-  save(); render(); return false; }
+  save(); award(10,"contribution à la discussion"); render(); return false; }
 
 function viewDecisions(){
   return `<h2 class="section">Décisions participatives</h2>
@@ -305,7 +353,7 @@ function newDecision(){ if(!requireUser()) return;
     save();closeModal();render();toast("Vote ouvert.");}; }
 function vote(id,i){ if(!requireUser()) return; const d=DB.decisions.find(x=>x.id===id);
   const key="voted:"+id; if(localStorage.getItem(key)) return toast("Vous avez déjà voté sur cette décision.");
-  d.votes[i]=(d.votes[i]||0)+1; localStorage.setItem(key,"1"); save(); render(); toast("Votre voix est comptée. Merci !"); }
+  d.votes[i]=(d.votes[i]||0)+1; localStorage.setItem(key,"1"); save(); award(10,"voix citoyenne comptée"); render(); toast("Votre voix est comptée. Merci !"); }
 
 function viewHelp(){
   const card=h=>`<article class="card"><span class="tag ${h.kind==="offre"?"":"amber"}">${h.kind==="offre"?"🤝 Offre d'aide":"🙏 Demande d'aide"}</span>
