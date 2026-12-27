@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>KARMA VILLAGE — Plateforme citoyenne participative</title>
+<meta name="description" content="Plateforme citoyenne gratuite, indépendante et non partisane : compétences, idées, projets, équipes, entraide et décisions participatives pour un modèle économique plus équitable.">
+<meta name="theme-color" content="#14532d">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<header class="topbar">
+  <a class="brand" href="#accueil"><span class="brand-mark">K</span><span>KARMA <strong>VILLAGE</strong></span></a>
+  <nav class="topnav" aria-label="Navigation principale">
+    <a href="#projets">Projets</a><a href="#citoyens">Citoyens</a><a href="#discussions">Discussions</a>
+    <a href="#entraide">Entraide</a><a href="#decisions">Décisions</a><a href="#modules">Modules KARMA</a>
+  </nav>
+  <div class="top-actions">
+    <button id="installBtn" class="btn ghost" hidden>Installer l'app</button>
+    <button id="authBtn" class="btn primary">S'inscrire / Se connecter</button>
+  </div>
+</header>
+
+<main id="app" tabindex="-1"></main>
+
+<footer>
+  <p><strong>KARMA VILLAGE</strong> — gratuit, indépendant, non partisan. Aucune donnée vendue. Budget de lancement : 0 €.</p>
+  <p><a href="#charte">Charte citoyenne</a> · <a href="#confidentialite">Confidentialité (RGPD)</a> · <a href="#modules">KARMA WORK AI · MONEY AI · CONNECT · UNIVERSALIS XIII</a></p>
+  <p id="modeInfo" class="muted"></p>
+</footer>
+
+<div id="modal" class="modal" hidden role="dialog" aria-modal="true"><div class="modal-card" id="modalCard"></div></div>
+<div id="toast" class="toast" hidden></div>
+
+<script src="config.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.min.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

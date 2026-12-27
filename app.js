@@ -1,0 +1,403 @@
+"use strict";
+/* KARMA VILLAGE — plateforme citoyenne participative (PWA, 0 €)
+   Deux modes, même interface :
+   1) Supabase (config.js rempli) : comptes et données partagés entre tous les citoyens.
+   2) Local (par défaut) : tout fonctionne sur l'appareil, en attendant l'activation Supabase. */
+const CFG = window.KARMA_CONFIG || {};
+const SUPABASE_ON = !!(CFG.supabaseUrl && CFG.supabaseAnonKey && window.supabase);
+const sb = SUPABASE_ON ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey) : null;
+
+const $ = s => document.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+const today = () => new Date().toISOString().slice(0, 10);
+
+/* ---------- Données de démarrage (exemples réels du projet KARMA) ---------- */
+const SEED = {
+  users: [], session: null,
+  projects: [
+    {id:"p1", title:"Écolieu & village d'artistes — La Bocca / Ranguin (Cannes)", cat:"Écolieu", city:"Cannes (06)",
+     desc:"Créer un lieu de vie et de création : jardins partagés, ateliers, culture, entraide. Premier pas : un atelier chanson avec les habitants du quartier.",
+     skills:["jardinage","construction","musique","animation","juridique"], team:[], votes:0, author:"KARMA VILLAGE", created:today(), status:"En constitution d'équipe"},
+    {id:"p2", title:"Coopérative alimentaire de quartier", cat:"Économie équitable", city:"Antibes (06)",
+     desc:"Acheter en circuit court, prix justes pour producteurs et habitants, décisions prises en assemblée des membres.",
+     skills:["logistique","comptabilité","cuisine","communication"], team:[], votes:0, author:"KARMA VILLAGE", created:today(), status:"Idée à développer"},
+    {id:"p3", title:"Ateliers compétences gratuits entre voisins", cat:"Entraide", city:"Partout en France",
+     desc:"Chacun transmet ce qu'il sait : bricolage, informatique, langues, couture, musique. Un calendrier commun, zéro euro.",
+     skills:["pédagogie","informatique","bricolage","langues"], team:[], votes:0, author:"KARMA VILLAGE", created:today(), status:"En constitution d'équipe"}
+  ],
+  discussions: [
+    {id:"d1", title:"Quel modèle économique plus équitable voulons-nous construire ?", author:"KARMA VILLAGE", created:today(),
+     body:"Coopératives, monnaie locale, partage des revenus, communs… Proposez, argumentez, respectez la charte non partisane.",
+     comments:[]}
+  ],
+  decisions: [
+    {id:"v1", title:"Priorité des 90 premiers jours de KARMA VILLAGE", author:"KARMA VILLAGE", created:today(),
+     options:["Lancer l'écolieu pilote","Créer la coopérative alimentaire","Ouvrir les ateliers compétences","Tout en parallèle, petites équipes"],
+     votes:{}}
+  ],
+  help: [
+    {id:"h1", kind:"offre", title:"Je peux aider en musique et animation d'atelier", author:"KARMA VILLAGE", city:"Antibes (06)", created:today()},
+    {id:"h2", kind:"demande", title:"Cherche aide pour comprendre les statuts d'association / coopérative", author:"KARMA VILLAGE", city:"En ligne", created:today()}
+  ]
+};
+
+let DB;
+try { DB = JSON.parse(localStorage.getItem("karmaVillage")) || structuredClone(SEED); }
+catch { DB = structuredClone(SEED); }
+const save = () => localStorage.setItem("karmaVillage", JSON.stringify(DB));
+const me = () => DB.users.find(u => u.id === DB.session) || null;
+
+function toast(msg){ const t=$("#toast"); t.textContent=msg; t.hidden=false; setTimeout(()=>t.hidden=true,3800); }
+function modal(html){ $("#modalCard").innerHTML=html; $("#modal").hidden=false; }
+function closeModal(){ $("#modal").hidden=true; }
+$("#modal").addEventListener("click", e => { if(e.target.id==="modal") closeModal(); });
+
+/* ---------- Coordination IA locale (gratuite, prête pour KARMA WORK AI) ---------- */
+const SKILL_WORDS = ["jardinage","construction","musique","animation","juridique","comptabilité","cuisine","communication","logistique","informatique","pédagogie","bricolage","langues","design","vidéo","agriculture","énergie","santé","transport","artisanat"];
+function aiAnalyseProject(p){
+  const text = (p.title+" "+p.desc).toLowerCase();
+  const needed = [...new Set([...(p.skills||[]), ...SKILL_WORDS.filter(s=>text.includes(s))])];
+  const matches = DB.users.filter(u => (u.skills||[]).some(s => needed.map(x=>x.toLowerCase()).includes(s.toLowerCase())));
+  const steps = [
+    "Clarifier l'objectif en une phrase et le bénéfice pour les habitants.",
+    "Constituer une équipe de 3 à 5 personnes couvrant : " + (needed.slice(0,4).join(", ") || "les compétences clés") + ".",
+    "Définir une première action réalisable en 14 jours, budget 0 €.",
+    "Ouvrir une discussion publique et une décision participative sur les choix importants.",
+    "Publier un bilan chaque mois : fait, appris, prochaine étape."
+  ];
+  return {needed, matches, steps};
+}
+function aiSummarize(d){
+  const n = d.comments.length;
+  if(!n) return "Aucune contribution pour l'instant. L'IA de coordination suggère : poser une question précise, proposer 2 ou 3 options, puis ouvrir un vote.";
+  const words = {};
+  d.comments.forEach(c => c.body.toLowerCase().replace(/[^a-zàâäéèêëîïôöùûüç\s]/g,"").split(/\s+/).forEach(w=>{ if(w.length>4) words[w]=(words[w]||0)+1; }));
+  const top = Object.entries(words).sort((a,b)=>b[1]-a[1]).slice(0,6).map(([w])=>w);
+  return `${n} contribution(s). Thèmes qui reviennent : ${top.join(", ")||"—"}. Suggestion IA : transformer les points d'accord en décision participative votée par les membres.`;
+}
+
+/* ---------- Authentification ---------- */
+function refreshAuthBtn(){
+  const u = me();
+  $("#authBtn").textContent = u ? `👤 ${u.name} · Mon profil` : "S'inscrire / Se connecter";
+  $("#modeInfo").textContent = SUPABASE_ON
+    ? "Mode connecté Supabase : comptes et données partagés entre tous les citoyens."
+    : "Mode local : vos données restent sur cet appareil. L'activation Supabase (gratuite) partagera comptes et projets entre tous — voir le guide de déploiement du dépôt.";
+}
+function authModal(){
+  const u = me();
+  if(u) return profileModal(u);
+  modal(`<h2>Rejoindre KARMA VILLAGE</h2>
+  <p class="muted">Gratuit, indépendant, non partisan. ${SUPABASE_ON?"Compte partagé sur toute la plateforme.":"Compte créé sur cet appareil (mode local)."}</p>
+  <form id="authForm">
+    <div class="field"><label>Prénom ou pseudonyme</label><input name="name" required maxlength="40" placeholder="Ex. Marie"></div>
+    <div class="field"><label>E-mail</label><input name="email" type="email" required placeholder="vous@exemple.fr"></div>
+    <div class="field"><label>Mot de passe</label><input name="password" type="password" required minlength="6"></div>
+    <div class="field"><label>Ville / département</label><input name="city" maxlength="60" placeholder="Ex. Antibes (06)"></div>
+    <div class="field"><label>Vos compétences et connaissances (séparées par des virgules)</label>
+      <input name="skills" placeholder="jardinage, musique, comptabilité…"></div>
+    <div class="field"><label>Ce que vous voulez construire</label><textarea name="bio" maxlength="400" placeholder="En quelques mots…"></textarea></div>
+    <label class="row" style="font-weight:400"><input type="checkbox" required style="width:auto"> J'accepte la <a href="#charte" onclick="closeModal()">charte citoyenne</a> (respect, non-partisan, entraide).</label>
+    <div class="row" style="margin-top:14px"><button class="btn primary" type="submit">Créer mon compte</button>
+    <button class="btn" type="button" id="loginSwitch">J'ai déjà un compte</button></div>
+  </form>`);
+  $("#loginSwitch").onclick = loginModal;
+  $("#authForm").onsubmit = async e => {
+    e.preventDefault();
+    const f = new FormData(e.target);
+    const data = {name:f.get("name").trim(), email:f.get("email").trim().toLowerCase(), city:f.get("city").trim(),
+      skills:f.get("skills").split(",").map(s=>s.trim()).filter(Boolean), bio:f.get("bio").trim()};
+    if(SUPABASE_ON){
+      const {data:auth, error} = await sb.auth.signUp({email:data.email, password:f.get("password")});
+      if(error) return toast("Erreur : " + error.message);
+      if(auth.user) await sb.from("profiles").upsert({id:auth.user.id, ...data});
+      toast("Compte créé ! Vérifiez votre e-mail si une confirmation est demandée, puis connectez-vous.");
+      return loginModal();
+    }
+    if(DB.users.some(x=>x.email===data.email)) return toast("Un compte existe déjà avec cet e-mail sur cet appareil. Connectez-vous.");
+    const user = {id:uid(), ...data, pass:btoa(f.get("password")), created:today()};
+    DB.users.push(user); DB.session=user.id; save(); refreshAuthBtn(); closeModal(); render();
+    toast(`Bienvenue dans KARMA VILLAGE, ${user.name} !`);
+  };
+}
+function loginModal(){
+  modal(`<h2>Se connecter</h2><form id="loginForm">
+    <div class="field"><label>E-mail</label><input name="email" type="email" required></div>
+    <div class="field"><label>Mot de passe</label><input name="password" type="password" required></div>
+    <div class="row"><button class="btn primary">Se connecter</button>
+    <button class="btn" type="button" onclick="authModal()">Créer un compte</button></div></form>`);
+  $("#loginForm").onsubmit = async e => {
+    e.preventDefault(); const f=new FormData(e.target);
+    if(SUPABASE_ON){
+      const {data,error} = await sb.auth.signInWithPassword({email:f.get("email"), password:f.get("password")});
+      if(error) return toast("Erreur : " + error.message);
+      const {data:prof} = await sb.from("profiles").select("*").eq("id", data.user.id).single();
+      const user = {id:data.user.id, name:prof?.name||data.user.email, email:data.user.email, city:prof?.city||"", skills:prof?.skills||[], bio:prof?.bio||""};
+      DB.users = DB.users.filter(x=>x.id!==user.id); DB.users.push(user); DB.session=user.id; save();
+    } else {
+      const user = DB.users.find(x=>x.email===f.get("email").trim().toLowerCase() && x.pass===btoa(f.get("password")));
+      if(!user) return toast("E-mail ou mot de passe incorrect sur cet appareil.");
+      DB.session=user.id; save();
+    }
+    refreshAuthBtn(); closeModal(); render(); toast("Connecté. Bon retour !");
+  };
+}
+function profileModal(u){
+  modal(`<h2>Mon profil citoyen</h2>
+  <form id="profForm">
+    <div class="field"><label>Prénom ou pseudonyme</label><input name="name" value="${esc(u.name)}" required></div>
+    <div class="field"><label>Ville / département</label><input name="city" value="${esc(u.city||"")}"></div>
+    <div class="field"><label>Compétences (virgules)</label><input name="skills" value="${esc((u.skills||[]).join(", "))}"></div>
+    <div class="field"><label>Ce que je veux construire</label><textarea name="bio">${esc(u.bio||"")}</textarea></div>
+    <div class="row"><button class="btn primary">Enregistrer</button>
+    <button class="btn" type="button" id="logoutBtn">Se déconnecter</button>
+    <button class="btn" type="button" id="deleteBtn">Supprimer mon compte</button></div>
+  </form>`);
+  $("#profForm").onsubmit = async e => {
+    e.preventDefault(); const f=new FormData(e.target);
+    Object.assign(u,{name:f.get("name").trim(),city:f.get("city").trim(),bio:f.get("bio").trim(),
+      skills:f.get("skills").split(",").map(s=>s.trim()).filter(Boolean)});
+    if(SUPABASE_ON) await sb.from("profiles").upsert({id:u.id,name:u.name,city:u.city,bio:u.bio,skills:u.skills});
+    save(); refreshAuthBtn(); closeModal(); render(); toast("Profil enregistré.");
+  };
+  $("#logoutBtn").onclick = async () => { if(SUPABASE_ON) await sb.auth.signOut(); DB.session=null; save(); refreshAuthBtn(); closeModal(); render(); };
+  $("#deleteBtn").onclick = () => { if(confirm("Supprimer définitivement votre compte et vos données sur cet appareil ?")){
+    DB.users=DB.users.filter(x=>x.id!==u.id); DB.session=null; save(); refreshAuthBtn(); closeModal(); render(); toast("Compte supprimé."); } };
+}
+$("#authBtn").onclick = authModal;
+function requireUser(){ if(me()) return true; toast("Créez votre compte gratuit pour participer."); authModal(); return false; }
+
+/* ---------- Vues ---------- */
+const tags = arr => (arr||[]).map(s=>`<span class="tag">${esc(s)}</span>`).join("");
+function projectCard(p){
+  const joined = me() && p.team.includes(me().id);
+  return `<article class="card"><span class="tag amber">${esc(p.cat)}</span><span class="tag grey">${esc(p.city)}</span>
+  <h3>${esc(p.title)}</h3><p>${esc(p.desc)}</p><p>${tags(p.skills)}</p>
+  <p class="muted">Proposé par ${esc(p.author)} · ${esc(p.status)} · Équipe : ${p.team.length} personne(s) · Soutiens : ${p.votes}</p>
+  <div class="row">
+    <button class="btn small primary" onclick="joinProject('${p.id}')">${joined?"Quitter l'équipe":"Rejoindre l'équipe"}</button>
+    <button class="btn small" onclick="supportProject('${p.id}')">♥ Soutenir</button>
+    <button class="btn small" onclick="aiProject('${p.id}')">🤖 Coordination IA</button>
+  </div></article>`;
+}
+function viewHome(){
+  const u=me();
+  return `<section class="hero"><h1>Construisons ensemble un modèle économique plus équitable.</h1>
+  <p>KARMA VILLAGE réunit les citoyens français qui veulent agir librement : partager leurs compétences, proposer des idées, former des équipes, s'entraider et décider ensemble. Gratuit, indépendant, non partisan.</p>
+  <div class="row">${u?`<a class="btn accent" href="#projets">Voir les projets</a>`:`<button class="btn accent" onclick="authModal()">Je m'inscris gratuitement</button>`}
+  <a class="btn" href="#charte">Lire la charte</a><a class="btn" href="#modules">Découvrir les modules KARMA</a></div></section>
+  <div class="stats">
+    <div class="stat"><b>${DB.users.length}</b>citoyens inscrits${SUPABASE_ON?"":" (cet appareil)"}</div>
+    <div class="stat"><b>${DB.projects.length}</b>idées &amp; projets</div>
+    <div class="stat"><b>${DB.discussions.length}</b>discussions ouvertes</div>
+    <div class="stat"><b>${DB.decisions.length}</b>décisions participatives</div>
+    <div class="stat"><b>0 €</b>budget de lancement</div>
+  </div>
+  <h2 class="section">Projets à la une</h2><p class="lead">Rejoignez une équipe ou proposez votre idée : l'IA de coordination aide à trouver les bonnes compétences et les prochaines étapes.</p>
+  <div class="grid">${DB.projects.slice(0,6).map(projectCard).join("")}</div>
+  <h2 class="section">Comment ça marche</h2>
+  <div class="grid">
+    <div class="card"><h3>1 · Je m'inscris</h3><p>Profil citoyen avec ma ville et mes compétences. Gratuit, sans parti, sans publicité.</p></div>
+    <div class="card"><h3>2 · Je propose ou je rejoins</h3><p>Une idée, un projet, une équipe. L'IA suggère les compétences manquantes et les citoyens compatibles.</p></div>
+    <div class="card"><h3>3 · On décide ensemble</h3><p>Discussions publiques, votes participatifs, bilans transparents. Chacun compte pour une voix.</p></div>
+  </div>`;
+}
+function viewProjects(){
+  return `<h2 class="section">Idées &amp; projets citoyens</h2>
+  <p class="lead">Proposez un projet d'économie équitable, d'entraide ou d'écolieu, et constituez votre équipe.</p>
+  <div class="searchbar"><input id="q" placeholder="Rechercher un projet, une ville, une compétence…" oninput="filterProjects()">
+  <button class="btn primary" onclick="newProject()">+ Proposer une idée / un projet</button></div>
+  <div class="grid" id="projectGrid">${DB.projects.map(projectCard).join("")}</div>`;
+}
+function filterProjects(){
+  const q=$("#q").value.toLowerCase();
+  $("#projectGrid").innerHTML = DB.projects.filter(p=>(p.title+p.desc+p.city+p.cat+(p.skills||[]).join(" ")).toLowerCase().includes(q)).map(projectCard).join("") || "<p>Aucun projet trouvé.</p>";
+}
+function newProject(){
+  if(!requireUser()) return;
+  modal(`<h2>Proposer une idée / un projet</h2><form id="npForm">
+  <div class="field"><label>Titre</label><input name="title" required maxlength="120"></div>
+  <div class="field"><label>Catégorie</label><select name="cat"><option>Économie équitable</option><option>Écolieu</option><option>Entraide</option><option>Alimentation</option><option>Énergie</option><option>Culture</option><option>Numérique libre</option><option>Autre</option></select></div>
+  <div class="field"><label>Ville / territoire</label><input name="city" required maxlength="60"></div>
+  <div class="field"><label>Description : le problème, la solution, le bénéfice pour les habitants</label><textarea name="desc" required maxlength="1200"></textarea></div>
+  <div class="field"><label>Compétences recherchées (virgules)</label><input name="skills" placeholder="jardinage, comptabilité…"></div>
+  <button class="btn primary">Publier le projet</button></form>`);
+  $("#npForm").onsubmit = async e => { e.preventDefault(); const f=new FormData(e.target); const u=me();
+    const p={id:uid(),title:f.get("title").trim(),cat:f.get("cat"),city:f.get("city").trim(),desc:f.get("desc").trim(),
+      skills:f.get("skills").split(",").map(s=>s.trim()).filter(Boolean),team:[u.id],votes:0,author:u.name,created:today(),status:"En constitution d'équipe"};
+    DB.projects.unshift(p); save();
+    if(SUPABASE_ON) await sb.from("projects").insert({title:p.title,category:p.cat,city:p.city,description:p.desc,skills:p.skills,author_id:u.id,author_name:u.name});
+    closeModal(); render(); toast("Projet publié ! L'IA de coordination peut vous aider à former l'équipe."); };
+}
+function joinProject(id){ if(!requireUser()) return; const p=DB.projects.find(x=>x.id===id), u=me();
+  p.team = p.team.includes(u.id) ? p.team.filter(x=>x!==u.id) : [...p.team,u.id]; save(); render();
+  toast(p.team.includes(u.id)?"Vous avez rejoint l'équipe. Bienvenue !":"Vous avez quitté l'équipe."); }
+function supportProject(id){ if(!requireUser()) return; const p=DB.projects.find(x=>x.id===id); p.votes++; save(); render(); }
+function aiProject(id){ const p=DB.projects.find(x=>x.id===id); const a=aiAnalyseProject(p);
+  modal(`<h2>🤖 Coordination IA — ${esc(p.title)}</h2>
+  <div class="ai-box"><h4>Compétences utiles détectées</h4><p>${tags(a.needed)||"À préciser"}</p>
+  <h4>Citoyens compatibles inscrits</h4><p>${a.matches.length?a.matches.map(u=>esc(u.name)+" ("+esc(u.city||"")+")").join(" · "):"Aucun profil compatible pour l'instant : invitez des citoyens à s'inscrire avec ces compétences."}</p>
+  <h4>Plan d'action proposé</h4><ol>${a.steps.map(s=>`<li>${esc(s)}</li>`).join("")}</ol>
+  <p class="muted">Moteur de coordination local et gratuit. Il sera relié à KARMA WORK AI pour l'automatisation avancée (tâches, rappels, comptes rendus).</p></div>
+  <button class="btn primary" onclick="closeModal()">Fermer</button>`); }
+
+function viewCitizens(){
+  return `<h2 class="section">Citoyens &amp; compétences</h2>
+  <p class="lead">Le savoir de chacun est une richesse commune. Inscrivez-vous et partagez vos compétences et connaissances.</p>
+  <div class="searchbar"><input id="q" placeholder="Rechercher une compétence, une ville…" oninput="filterCitizens()">
+  ${me()?"":`<button class="btn primary" onclick="authModal()">+ Ajouter mon profil</button>`}</div>
+  <div class="grid" id="citizenGrid">${DB.users.map(citizenCard).join("")||"<p>Aucun citoyen inscrit pour l'instant sur cet appareil. Soyez le premier !</p>"}</div>`;
+}
+function citizenCard(u){ return `<article class="card"><div class="row"><span class="avatar">${esc((u.name||"?")[0].toUpperCase())}</span>
+  <div><h3 style="margin:0">${esc(u.name)}</h3><span class="muted">${esc(u.city||"France")}</span></div></div>
+  <p>${esc(u.bio||"")}</p><p>${tags(u.skills)}</p></article>`; }
+function filterCitizens(){ const q=$("#q").value.toLowerCase();
+  $("#citizenGrid").innerHTML=DB.users.filter(u=>(u.name+(u.city||"")+(u.skills||[]).join(" ")).toLowerCase().includes(q)).map(citizenCard).join("")||"<p>Aucun profil trouvé.</p>"; }
+
+function viewDiscussions(){
+  return `<h2 class="section">Discussions participatives</h2>
+  <p class="lead">Débattre librement, dans le respect de la charte : faits, arguments, aucune étiquette partisane.</p>
+  <p><button class="btn primary" onclick="newDiscussion()">+ Ouvrir une discussion</button></p>
+  ${DB.discussions.map(d=>`<article class="card" style="margin-bottom:14px"><h3>${esc(d.title)}</h3>
+    <p class="muted">Par ${esc(d.author)} · ${esc(d.created)}</p><p>${esc(d.body)}</p>
+    <div class="ai-box"><h4>🤖 Synthèse IA de la discussion</h4><p>${esc(aiSummarize(d))}</p></div>
+    ${d.comments.map(c=>`<div class="comment"><strong>${esc(c.author)}</strong> <span class="muted">${esc(c.created)}</span><br>${esc(c.body)}</div>`).join("")}
+    <form onsubmit="return addComment(event,'${d.id}')"><div class="field"><textarea name="body" required maxlength="1000" placeholder="Votre contribution…"></textarea></div>
+    <button class="btn small primary">Publier ma contribution</button></form></article>`).join("")}`;
+}
+function newDiscussion(){ if(!requireUser()) return;
+  modal(`<h2>Ouvrir une discussion</h2><form id="ndForm">
+  <div class="field"><label>Titre</label><input name="title" required maxlength="140"></div>
+  <div class="field"><label>Message d'ouverture</label><textarea name="body" required maxlength="1500"></textarea></div>
+  <button class="btn primary">Publier</button></form>`);
+  $("#ndForm").onsubmit=async e=>{e.preventDefault();const f=new FormData(e.target),u=me();
+    const d={id:uid(),title:f.get("title").trim(),body:f.get("body").trim(),author:u.name,created:today(),comments:[]};
+    DB.discussions.unshift(d);save();
+    if(SUPABASE_ON) await sb.from("discussions").insert({title:d.title,body:d.body,author_id:u.id,author_name:u.name});
+    closeModal();render();toast("Discussion ouverte.");}; }
+function addComment(e,id){ e.preventDefault(); if(!requireUser()) return false;
+  const d=DB.discussions.find(x=>x.id===id);
+  d.comments.push({author:me().name,body:new FormData(e.target).get("body").trim(),created:today()});
+  save(); render(); return false; }
+
+function viewDecisions(){
+  return `<h2 class="section">Décisions participatives</h2>
+  <p class="lead">Une personne, une voix. Les résultats sont publics et transparents.</p>
+  <p><button class="btn primary" onclick="newDecision()">+ Proposer un vote</button></p>
+  ${DB.decisions.map(d=>{ const total=Object.values(d.votes).reduce((a,b)=>a+b,0);
+    return `<article class="card" style="margin-bottom:14px"><h3>${esc(d.title)}</h3>
+    <p class="muted">Proposé par ${esc(d.author)} · ${total} voix</p>
+    ${d.options.map((o,i)=>{const n=d.votes[i]||0,pct=total?Math.round(n/total*100):0;
+      return `<div class="vote-bar"><button class="btn small" onclick="vote('${d.id}',${i})">Voter</button>
+      <div style="flex:1"><div class="row" style="justify-content:space-between"><span>${esc(o)}</span><strong>${n} voix · ${pct}%</strong></div>
+      <div class="progress"><i style="width:${pct}%"></i></div></div></div>`;}).join("")}</article>`;}).join("")}`;
+}
+function newDecision(){ if(!requireUser()) return;
+  modal(`<h2>Proposer une décision au vote</h2><form id="nvForm">
+  <div class="field"><label>Question</label><input name="title" required maxlength="160"></div>
+  <div class="field"><label>Options (une par ligne, 2 à 6)</label><textarea name="options" required placeholder="Option A&#10;Option B"></textarea></div>
+  <button class="btn primary">Ouvrir le vote</button></form>`);
+  $("#nvForm").onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);
+    const options=f.get("options").split("\n").map(s=>s.trim()).filter(Boolean).slice(0,6);
+    if(options.length<2) return toast("Il faut au moins 2 options.");
+    DB.decisions.unshift({id:uid(),title:f.get("title").trim(),options,votes:{},author:me().name,created:today()});
+    save();closeModal();render();toast("Vote ouvert.");}; }
+function vote(id,i){ if(!requireUser()) return; const d=DB.decisions.find(x=>x.id===id);
+  const key="voted:"+id; if(localStorage.getItem(key)) return toast("Vous avez déjà voté sur cette décision.");
+  d.votes[i]=(d.votes[i]||0)+1; localStorage.setItem(key,"1"); save(); render(); toast("Votre voix est comptée. Merci !"); }
+
+function viewHelp(){
+  const card=h=>`<article class="card"><span class="tag ${h.kind==="offre"?"":"amber"}">${h.kind==="offre"?"🤝 Offre d'aide":"🙏 Demande d'aide"}</span>
+    <h3>${esc(h.title)}</h3><p class="muted">${esc(h.author)} · ${esc(h.city)} · ${esc(h.created)}</p></article>`;
+  return `<h2 class="section">Entraide &amp; collaboration</h2>
+  <p class="lead">Offrir un coup de main, demander de l'aide : la solidarité de proximité, sans intermédiaire.</p>
+  <p><button class="btn primary" onclick="newHelp()">+ Publier une offre / demande</button></p>
+  <div class="grid">${DB.help.map(card).join("")}</div>`;
+}
+function newHelp(){ if(!requireUser()) return;
+  modal(`<h2>Entraide</h2><form id="nhForm">
+  <div class="field"><label>Type</label><select name="kind"><option value="offre">J'offre mon aide</option><option value="demande">Je demande de l'aide</option></select></div>
+  <div class="field"><label>Titre</label><input name="title" required maxlength="140"></div>
+  <div class="field"><label>Ville</label><input name="city" maxlength="60"></div>
+  <button class="btn primary">Publier</button></form>`);
+  $("#nhForm").onsubmit=e=>{e.preventDefault();const f=new FormData(e.target);
+    DB.help.unshift({id:uid(),kind:f.get("kind"),title:f.get("title").trim(),city:f.get("city").trim()||"En ligne",author:me().name,created:today()});
+    save();closeModal();render();toast("Publié dans l'entraide.");}; }
+
+function viewModules(){
+  return `<h2 class="section">Les modules KARMA</h2>
+  <p class="lead">KARMA VILLAGE est le cœur citoyen. Les autres modules s'y branchent progressivement, toujours gratuits et ouverts.</p>
+  <div class="grid">
+    <div class="card"><h3>🤖 KARMA WORK AI</h3><p>Coordination des projets par intelligence artificielle : formation d'équipes, plans d'action, synthèses de discussions, suivi des tâches.</p>
+    <p><span class="tag">Actif : coordination locale</span><span class="tag grey">À venir : automatisation complète</span></p>
+    <a class="btn small" href="#projets">Essayer sur un projet</a></div>
+    <div class="card"><h3>💶 KARMA MONEY AI</h3><p>Repenser l'argent au service des citoyens : budgets participatifs, coopératives, monnaies locales, partage équitable des revenus.</p>
+    <div class="field"><label>Simulateur de budget participatif — enveloppe (€)</label><input id="budget" type="number" value="10000" min="0"></div>
+    <div class="field"><label>Nombre de citoyens</label><input id="people" type="number" value="50" min="1"></div>
+    <button class="btn small primary" onclick="simulateBudget()">Simuler la répartition équitable</button>
+    <p id="budgetResult" class="muted"></p></div>
+    <div class="card"><h3>🔗 KARMA CONNECT</h3><p>Relier les citoyens, les quartiers et les villages entre eux : annuaire des compétences, carte des initiatives, rencontres locales.</p>
+    <p><span class="tag">Actif : annuaire citoyens</span><span class="tag grey">À venir : carte de France des villages</span></p>
+    <a class="btn small" href="#citoyens">Voir l'annuaire</a></div>
+    <div class="card"><h3>📖 KARMA UNIVERSALIS XIII</h3><p>Le socle de sagesse : 13 traditions croisées pour nourrir les valeurs du village — équité, entraide, respect du vivant.</p>
+    <p>${tags(["Hindouisme","Bouddhisme","Judaïsme","Christianisme","Islam","Taoïsme","Confucianisme","Shinto","Sikhisme","Jaïnisme","Zoroastrisme","Traditions celtiques","Sagesses soufies"])}</p>
+    <span class="tag grey">Ebook en préparation — intégration progressive</span></div>
+  </div>`;
+}
+function simulateBudget(){
+  const b=+$("#budget").value||0, n=Math.max(1,+$("#people").value||1);
+  $("#budgetResult").textContent=`Répartition équitable : ${(b/n).toFixed(2)} € par citoyen, soit par exemple 40% projets communs (${(b*.4).toFixed(0)} €), 30% entraide directe (${(b*.3).toFixed(0)} €), 20% formation (${(b*.2).toFixed(0)} €), 10% réserve (${(b*.1).toFixed(0)} €). Décision finale au vote participatif.`;
+}
+function viewCharter(){
+  return `<h2 class="section">Charte citoyenne KARMA VILLAGE</h2><div class="card">
+  <ol>
+  <li><strong>Non partisan</strong> : aucun parti, aucune étiquette. On juge les idées, pas les camps.</li>
+  <li><strong>Libre et volontaire</strong> : chacun contribue à son rythme, sans obligation.</li>
+  <li><strong>Équitable</strong> : une personne, une voix dans les décisions.</li>
+  <li><strong>Respectueux</strong> : pas d'insultes, pas de discrimination, pas de désinformation volontaire.</li>
+  <li><strong>Transparent</strong> : projets, votes et bilans sont publics pour les membres.</li>
+  <li><strong>Sans argent imposé</strong> : la plateforme est gratuite ; aucun achat n'est requis pour participer.</li>
+  <li><strong>Constructif</strong> : critiquer une idée est bienvenu si l'on propose mieux.</li>
+  </ol><p class="muted">Tout contenu contraire à la charte peut être retiré par la modération citoyenne.</p></div>`;
+}
+function viewPrivacy(){
+  return `<h2 class="section">Confidentialité (RGPD)</h2><div class="card">
+  <p>KARMA VILLAGE ne vend aucune donnée et n'affiche aucune publicité.</p>
+  <p><strong>Mode local :</strong> vos données (profil, projets, votes) restent dans le navigateur de votre appareil. Vous pouvez les effacer à tout moment en supprimant votre compte ou les données du site.</p>
+  <p><strong>Mode Supabase :</strong> les données sont hébergées sur l'infrastructure Supabase du projet (base PostgreSQL, règles d'accès RLS). Seules les informations de profil que vous publiez sont visibles des autres citoyens ; votre e-mail ne sert qu'à la connexion.</p>
+  <p>Vous disposez d'un droit d'accès, de rectification et d'effacement de vos données : utilisez « Mon profil » ou contactez l'équipe du village.</p></div>`;
+}
+
+/* ---------- Routeur ---------- */
+const ROUTES = {accueil:viewHome, projets:viewProjects, citoyens:viewCitizens, discussions:viewDiscussions,
+  decisions:viewDecisions, entraide:viewHelp, modules:viewModules, charte:viewCharter, confidentialite:viewPrivacy};
+function render(){
+  const route = (location.hash.replace("#","") || "accueil");
+  $("#app").innerHTML = (ROUTES[route] || viewHome)();
+  window.scrollTo({top:0});
+}
+window.addEventListener("hashchange", render);
+
+/* ---------- PWA : installation + hors-ligne ---------- */
+let deferredInstall=null;
+window.addEventListener("beforeinstallprompt", e=>{ e.preventDefault(); deferredInstall=e; $("#installBtn").hidden=false; });
+$("#installBtn").onclick = async ()=>{ if(!deferredInstall) return; deferredInstall.prompt(); await deferredInstall.userChoice; deferredInstall=null; $("#installBtn").hidden=true; };
+if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch(()=>{});
+
+/* ---------- Démarrage : récupération des données partagées si Supabase actif ---------- */
+async function syncFromSupabase(){
+  if(!SUPABASE_ON) return;
+  try{
+    const [{data:projects},{data:profiles},{data:discussions}] = await Promise.all([
+      sb.from("projects").select("*").order("created_at",{ascending:false}).limit(100),
+      sb.from("profiles").select("*").limit(200),
+      sb.from("discussions").select("*").order("created_at",{ascending:false}).limit(50)
+    ]);
+    if(projects?.length) DB.projects = projects.map(p=>({id:p.id,title:p.title,cat:p.category,city:p.city,desc:p.description,skills:p.skills||[],team:[],votes:p.votes||0,author:p.author_name||"Citoyen",created:(p.created_at||"").slice(0,10),status:p.status||"En cours"}));
+    if(profiles?.length){ const keep=me(); DB.users=profiles.map(p=>({id:p.id,name:p.name,city:p.city,skills:p.skills||[],bio:p.bio})); if(keep && !DB.users.some(u=>u.id===keep.id)) DB.users.push(keep); }
+    if(discussions?.length) DB.discussions = discussions.map(d=>({id:d.id,title:d.title,body:d.body,author:d.author_name||"Citoyen",created:(d.created_at||"").slice(0,10),comments:[]}));
+    save(); render();
+  }catch(e){ console.warn("Supabase sync:", e); }
+}
+refreshAuthBtn(); render(); syncFromSupabase();
