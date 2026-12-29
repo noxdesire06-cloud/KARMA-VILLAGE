@@ -2,8 +2,10 @@
 /* KARMA VILLAGE — plateforme citoyenne participative (PWA, 0 €)
    Deux modes, même interface :
    1) Supabase (config.js rempli) : comptes et données partagés entre tous les citoyens.
-   2) Local (par défaut) : tout fonctionne sur l'appareil, en attendant l'activation Supabase. */
+   2) Hors connexion : lecture et fonctions locales, sans inscription par mot de passe. */
+const GROUPES="https://karma-village.determinedyak2.chatgpt.site/";
 const CFG = window.KARMA_CONFIG || {};
+
 const SUPABASE_ON = !!(CFG.supabaseUrl && CFG.supabaseAnonKey && window.supabase);
 const sb = SUPABASE_ON ? window.supabase.createClient(CFG.supabaseUrl, CFG.supabaseAnonKey) : null;
 
@@ -81,18 +83,21 @@ function aiSummarize(d){
 /* ---------- Authentification ---------- */
 function refreshAuthBtn(){
   const u = me();
-  $("#authBtn").textContent = u ? `👤 ${u.name} · Mon profil` : "S'inscrire / Se connecter";
+  $("#authBtn").textContent = u ? `👤 ${u.name} · Mon profil` : "Compte projets";
   $("#modeInfo").textContent = SUPABASE_ON
-    ? "Mode connecté Supabase : comptes et données partagés entre tous les citoyens."
-    : "Mode local : vos données restent sur cet appareil. L'activation Supabase (gratuite) partagera comptes et projets entre tous — voir le guide de déploiement du dépôt.";
+    ? "Comptes des projets sur Supabase. L’inscription à un groupe local est privée et distincte de l’annuaire."
+    : "Espace projets hors connexion. Les inscriptions locales ont leur propre formulaire.";
 }
 function authModal(){
+  if(!SUPABASE_ON) return modal('<h2>Compte projets indisponible</h2><p>Vérifiez votre connexion Internet. Vous pouvez aussi rejoindre un groupe sans créer de compte.</p><a class="btn primary" href="'+GROUPES+'?via=application#participer">Groupe local</a>');
   const u = me();
   if(u) return profileModal(u);
-  modal(`<h2>Rejoindre KARMA VILLAGE</h2>
+  modal(`<h2>Compte public de projets</h2>
+  <p>Pour rejoindre les voisins de votre secteur en privé, <a href="${GROUPES}?via=application#participer">utilisez le formulaire local sans compte</a>.</p>
+  <p>Ce profil distinct est public. Choisissez un pseudonyme et ne publiez ni adresse, ni téléphone, ni e-mail dans le profil ou son texte.</p>
   <p class="muted">Gratuit, indépendant, non partisan. ${SUPABASE_ON?"Compte partagé sur toute la plateforme.":"Compte créé sur cet appareil (mode local)."}</p>
   <form id="authForm">
-    <div class="field"><label>Prénom ou pseudonyme</label><input name="name" required maxlength="40" placeholder="Ex. Marie"></div>
+    <div class="field"><label>Pseudonyme public</label><input name="name" required maxlength="40" placeholder="Ex. JardinVert"></div>
     <div class="field"><label>E-mail</label><input name="email" type="email" required placeholder="vous@exemple.fr"></div>
     <div class="field"><label>Mot de passe</label><input name="password" type="password" required minlength="6"></div>
     <div class="field"><label>Ville / département</label><input name="city" maxlength="60" placeholder="Ex. Antibes (06)"></div>
@@ -112,17 +117,17 @@ function authModal(){
     if(SUPABASE_ON){
       const {data:auth, error} = await sb.auth.signUp({email:data.email, password:f.get("password")});
       if(error) return toast("Erreur : " + error.message);
-      if(auth.user) await sb.from("profiles").upsert({id:auth.user.id, ...data});
+      if(auth.user && auth.session){
+        const {error:pe}=await sb.from("profiles").upsert({id:auth.user.id,name:data.name,skills:data.skills,bio:data.bio,city:data.city});
+        if(pe){toast("Compte créé. Le profil n’a pas été enregistré. Complétez-le après connexion.");return loginModal();}
+      }
       toast("Compte créé ! Vérifiez votre e-mail si une confirmation est demandée, puis connectez-vous.");
       return loginModal();
     }
-    if(DB.users.some(x=>x.email===data.email)) return toast("Un compte existe déjà avec cet e-mail sur cet appareil. Connectez-vous.");
-    const user = {id:uid(), ...data, pass:btoa(f.get("password")), created:today()};
-    DB.users.push(user); DB.session=user.id; save(); refreshAuthBtn(); closeModal(); render();
-    toast(`Bienvenue dans KARMA VILLAGE, ${user.name} !`);
+    return toast("Connexion nécessaire pour créer un compte.");
   };
 }
-function loginModal(){
+function loginModal(){ if(!SUPABASE_ON)return authModal();
   modal(`<h2>Se connecter</h2><form id="loginForm">
     <div class="field"><label>E-mail</label><input name="email" type="email" required></div>
     <div class="field"><label>Mot de passe</label><input name="password" type="password" required></div>
@@ -134,40 +139,39 @@ function loginModal(){
       const {data,error} = await sb.auth.signInWithPassword({email:f.get("email"), password:f.get("password")});
       if(error) return toast("Erreur : " + error.message);
       const {data:prof} = await sb.from("profiles").select("*").eq("id", data.user.id).single();
-      const user = {id:data.user.id, name:prof?.name||data.user.email, email:data.user.email, city:prof?.city||"", skills:prof?.skills||[], bio:prof?.bio||""};
+      const user = {id:data.user.id, name:prof?.name||"Membre", email:data.user.email, city:prof?.city||"", skills:prof?.skills||[], bio:prof?.bio||""};
       DB.users = DB.users.filter(x=>x.id!==user.id); DB.users.push(user); DB.session=user.id; save();
-    } else {
-      const user = DB.users.find(x=>x.email===f.get("email").trim().toLowerCase() && x.pass===btoa(f.get("password")));
-      if(!user) return toast("E-mail ou mot de passe incorrect sur cet appareil.");
-      DB.session=user.id; save();
-    }
+    } else return authModal();
     refreshAuthBtn(); closeModal(); render(); toast("Connecté. Bon retour !");
   };
 }
 function profileModal(u){
-  modal(`<h2>Mon profil citoyen</h2>
+  modal(`<h2>Mon profil citoyen</h2><p>Annuaire public. Gardez vos coordonnées privées. <a href="${GROUPES}confidentialite#contact">Contact et demande de suppression</a></p>
   <form id="profForm">
-    <div class="field"><label>Prénom ou pseudonyme</label><input name="name" value="${esc(u.name)}" required></div>
+    <div class="field"><label>Pseudonyme public</label><input name="name" value="${esc(u.name)}" required></div>
     <div class="field"><label>Ville / département</label><input name="city" value="${esc(u.city||"")}"></div>
     <div class="field"><label>Compétences (virgules)</label><input name="skills" value="${esc((u.skills||[]).join(", "))}"></div>
     <div class="field"><label>Ce que je veux construire</label><textarea name="bio">${esc(u.bio||"")}</textarea></div>
     <div class="row"><button class="btn primary">Enregistrer</button>
     <button class="btn" type="button" id="logoutBtn">Se déconnecter</button>
-    <button class="btn" type="button" id="deleteBtn">Supprimer mon compte</button></div>
+    <button class="btn" type="button" id="deleteBtn">Retirer ma session locale</button></div>
   </form>`);
   $("#profForm").onsubmit = async e => {
     e.preventDefault(); const f=new FormData(e.target);
     Object.assign(u,{name:f.get("name").trim(),city:f.get("city").trim(),bio:f.get("bio").trim(),
       skills:f.get("skills").split(",").map(s=>s.trim()).filter(Boolean)});
-    if(SUPABASE_ON) await sb.from("profiles").upsert({id:u.id,name:u.name,city:u.city,bio:u.bio,skills:u.skills});
+    if(SUPABASE_ON){
+      const {error}=await sb.from("profiles").upsert({id:u.id,name:u.name,city:u.city,bio:u.bio,skills:u.skills});
+      if(error)return toast("La mise à jour du profil a échoué. Vérifiez la connexion.");
+    }
     save(); refreshAuthBtn(); closeModal(); render(); toast("Profil enregistré.");
   };
   $("#logoutBtn").onclick = async () => { if(SUPABASE_ON) await sb.auth.signOut(); DB.session=null; save(); refreshAuthBtn(); closeModal(); render(); };
-  $("#deleteBtn").onclick = () => { if(confirm("Supprimer définitivement votre compte et vos données sur cet appareil ?")){
-    DB.users=DB.users.filter(x=>x.id!==u.id); DB.session=null; save(); refreshAuthBtn(); closeModal(); render(); toast("Compte supprimé."); } };
+  $("#deleteBtn").onclick = async () => { if(confirm("Retirer la session locale ? Pour demander la suppression des données en ligne, utilisez le contact privé.")){
+    if(SUPABASE_ON)await sb.auth.signOut();DB.users=DB.users.filter(x=>x.id!==u.id); DB.session=null; save(); refreshAuthBtn(); closeModal(); render(); toast("Session retirée de cet appareil."); } };
 }
 $("#authBtn").onclick = authModal;
-function requireUser(){ if(me()) return true; toast("Créez votre compte gratuit pour participer."); authModal(); return false; }
+function requireUser(){ if(!SUPABASE_ON){authModal();return false;} if(me()) return true; toast("Créez votre compte gratuit pour participer."); authModal(); return false; }
 
 
 /* ---------- LE VILLAGE VIVANT : jeu d'utilité (gamification éthique) ----------
@@ -218,39 +222,38 @@ function completeQuest(){ if(!requireUser()) return; DB.game.questDone=today(); 
 
 /* ---------- Vues ---------- */
 const tags = arr => (arr||[]).map(s=>`<span class="tag">${esc(s)}</span>`).join("");
+function projetExemple(id){return SEED.projects.some(p=>p.id===id)}
+function actionLocale(id){return GROUPES+'?via=application&theme='+({p1:5,p2:2,p3:1}[id]??0)+'#participer'}
 function projectCard(p){
   const joined = me() && p.team.includes(me().id);
   return `<article class="card"><span class="tag amber">${esc(p.cat)}</span><span class="tag grey">${esc(p.city)}</span>
   <h3>${esc(p.title)}</h3><p>${esc(p.desc)}</p><p>${tags(p.skills)}</p>
-  <p class="muted">Proposé par ${esc(p.author)} · ${esc(p.status)} · Équipe : ${p.team.length} personne(s) · Soutiens : ${p.votes}</p>
+  <p class="muted">${projetExemple(p.id)?"Piste de départ · groupe à constituer":esc(p.author)+" · "+esc(p.status)+" · Équipe du projet : "+p.team.length}</p>
   <div class="row">
-    <button class="btn small primary" onclick="joinProject('${p.id}')">${joined?"Quitter l'équipe":"Rejoindre l'équipe"}</button>
-    <button class="btn small" onclick="supportProject('${p.id}')">♥ Soutenir</button>
+    ${projetExemple(p.id)?`<a class="btn small primary" href="${actionLocale(p.id)}">Participer près de chez moi</a>`:`<button class="btn small primary" onclick="joinProject('${p.id}')">${joined?"Quitter l'équipe":"Rejoindre cette équipe publique"}</button>`}
+    <button class="btn small" onclick="supportProject('${p.id}')">Favori local</button>
     <button class="btn small" onclick="aiProject('${p.id}')">🤖 Coordination IA</button>
   </div></article>`;
 }
 function viewHome(){
   const u=me();
-  return `<section class="hero"><h1>Construisons ensemble un modèle économique plus équitable.</h1>
-  <p>KARMA VILLAGE réunit les citoyens français qui veulent agir librement : partager leurs compétences, proposer des idées, former des équipes, s'entraider et décider ensemble. Gratuit, indépendant, non partisan.</p>
-  <div class="row">${u?`<a class="btn accent" href="#projets">Voir les projets</a>`:`<button class="btn accent" onclick="authModal()">Je m'inscris gratuitement</button>`}
-  <a class="btn" href="#charte">Lire la charte</a><a class="btn" href="#modules">Découvrir les modules KARMA</a></div></section>
-  <div class="stats">
-    <div class="stat"><b>${DB.users.length}</b>citoyens inscrits${SUPABASE_ON?"":" (cet appareil)"}</div>
-    <div class="stat"><b>${DB.projects.length}</b>idées &amp; projets</div>
-    <div class="stat"><b>${DB.discussions.length}</b>discussions ouvertes</div>
-    <div class="stat"><b>${DB.decisions.length}</b>décisions participatives</div>
-    <div class="stat"><b>0 €</b>budget de lancement</div>
-  </div>
-  ${gamePanel()}
-  <h2 class="section">Projets à la une</h2><p class="lead">Rejoignez une équipe ou proposez votre idée : l'IA de coordination aide à trouver les bonnes compétences et les prochaines étapes.</p>
+  return `<section class="hero">
+  <h1>Entre voisins, on partage.</h1>
+  <p>Emprunter un objet, apprendre à réparer ou rencontrer un producteur. Partout en France, les premiers groupes se forment là où les habitants se portent volontaires.</p>
+  <form class="localjoin" action="${GROUPES}#participer" method="get" onsubmit="event.preventDefault();location.href=GROUPES+'?via=application&cp='+encodeURIComponent(this.elements.cp.value)+'#participer'">
+    <input type="hidden" name="via" value="application">
+    <label for="cp">Code postal du secteur (facultatif)</label>
+    <div class="row"><input id="cp" name="cp" inputmode="numeric" pattern="[0-9]{5}" maxlength="5" placeholder="5 chiffres">
+    <button class="btn accent">Rejoindre mon secteur</button></div>
+  </form>
+  <p class="info">Gratuit · Inscription privée sans compte · Sans GPS</p>
+  <div class="row"><a class="btn" href="${GROUPES}cagnotte">Cagnotte en préparation</a><a class="btn" href="${GROUPES}partager">Inviter des voisins</a><a class="btn" href="#projets">Les projets</a></div>
+  </section>
+  <section class="card launch"><h2>La première rencontre</h2><p>Proposons une rencontre dès que cinq personnes du secteur ont confirmé, dont un relais local. Chacun apporte un besoin ou un savoir-faire. L’objectif est de réussir un échange et de vérifier ensemble son utilité.</p>
+  <div class="row"><a href="${GROUPES}?via=application#groupes">Voir les groupes locaux</a><a href="${GROUPES}confidentialite#contact">Écrire au collectif</a><a href="https://www.youtube.com/@KarmaVillageFrance">YouTube</a></div></section>
+  <h2 class="section">Projets et pistes de départ</h2><p class="lead">Rejoignez une équipe ou proposez votre idée : l'IA de coordination aide à trouver les bonnes compétences et les prochaines étapes.</p>
   <div class="grid">${DB.projects.slice(0,6).map(projectCard).join("")}</div>
-  <h2 class="section">Comment ça marche</h2>
-  <div class="grid">
-    <div class="card"><h3>1 · Je m'inscris</h3><p>Profil citoyen avec ma ville et mes compétences. Gratuit, sans parti, sans publicité.</p></div>
-    <div class="card"><h3>2 · Je propose ou je rejoins</h3><p>Une idée, un projet, une équipe. L'IA suggère les compétences manquantes et les citoyens compatibles.</p></div>
-    <div class="card"><h3>3 · On décide ensemble</h3><p>Discussions publiques, votes participatifs, bilans transparents. Chacun compte pour une voix.</p></div>
-  </div>`;
+  <details class="launch"><summary>Mon jeu et mes contributions sur cet appareil</summary>${gamePanel()}</details>`;
 }
 function viewProjects(){
   return `<h2 class="section">Idées &amp; projets citoyens</h2>
@@ -275,14 +278,29 @@ function newProject(){
   $("#npForm").onsubmit = async e => { e.preventDefault(); const f=new FormData(e.target); const u=me();
     const p={id:uid(),title:f.get("title").trim(),cat:f.get("cat"),city:f.get("city").trim(),desc:f.get("desc").trim(),
       skills:f.get("skills").split(",").map(s=>s.trim()).filter(Boolean),team:[u.id],votes:0,author:u.name,created:today(),status:"En constitution d'équipe"};
-    DB.projects.unshift(p); save();
-    if(SUPABASE_ON) await sb.from("projects").insert({title:p.title,category:p.cat,city:p.city,description:p.desc,skills:p.skills,author_id:u.id,author_name:u.name});
+    const {data:row,error}=await sb.from("projects").insert({title:p.title,category:p.cat,city:p.city,description:p.desc,skills:p.skills,author_id:u.id,author_name:u.name}).select("id").single();
+    if(error||!row)return toast("Publication impossible. Vérifiez que le profil public est enregistré.");
+    p.id=row.id;p.team=[];DB.projects.unshift(p);save();
     closeModal(); award(30,"projet proposé au village"); render(); toast("Projet publié ! L'IA de coordination peut vous aider à former l'équipe."); };
 }
-function joinProject(id){ if(!requireUser()) return; const p=DB.projects.find(x=>x.id===id), u=me();
-  p.team = p.team.includes(u.id) ? p.team.filter(x=>x!==u.id) : [...p.team,u.id]; save(); render();
-  toast(p.team.includes(u.id)?"Vous avez rejoint l'équipe. Bienvenue !":"Vous avez quitté l'équipe."); }
-function supportProject(id){ if(!requireUser()) return; const p=DB.projects.find(x=>x.id===id); p.votes++; save(); render(); }
+const pendingTeam=new Set();
+async function joinProject(id){
+  if(projetExemple(id)){location.href=actionLocale(id);return;}
+  if(pendingTeam.has(id)||!requireUser())return;
+  const p=DB.projects.find(x=>x.id===id),u=me();
+  if(!p||!u)return;
+  const joined=p.team.includes(u.id);
+  if(!joined&&!confirm("Cette équipe est publique. Votre participation sera visible. Pour une inscription privée, utilisez les groupes locaux. Continuer ?"))return;
+  pendingTeam.add(id);
+  try{
+    const result=await (joined?sb.from("project_members").delete().eq("project_id",id).eq("user_id",u.id):sb.from("project_members").insert({project_id:id,user_id:u.id})).select("user_id");
+    if(result.error||result.data?.length!==1)throw Error();
+    p.team=joined?p.team.filter(x=>x!==u.id):[...p.team,u.id];save();render();
+    toast(joined?"Vous avez quitté l’équipe.":"Participation enregistrée.");
+  }catch{toast("Aucune modification confirmée. Vérifiez la connexion et votre profil public.");}
+  finally{pendingTeam.delete(id);}
+}
+function supportProject(id){ if(!requireUser()) return; const p=DB.projects.find(x=>x.id===id); p.favori=!p.favori; save(); toast(p.favori?"Favori sur cet appareil.":"Favori retiré."); }
 function aiProject(id){ const p=DB.projects.find(x=>x.id===id); const a=aiAnalyseProject(p);
   modal(`<h2>🤖 Coordination IA — ${esc(p.title)}</h2>
   <div class="ai-box"><h4>Compétences utiles détectées</h4><p>${tags(a.needed)||"À préciser"}</p>
@@ -306,7 +324,7 @@ function filterCitizens(){ const q=$("#q").value.toLowerCase();
 
 function viewDiscussions(){
   return `<h2 class="section">Discussions participatives</h2>
-  <p class="lead">Débattre librement, dans le respect de la charte : faits, arguments, aucune étiquette partisane.</p>
+  <p class="lead">Sujets publics, commentaires conservés sur cet appareil. Ne publiez aucune coordonnée.</p>
   <p><button class="btn primary" onclick="newDiscussion()">+ Ouvrir une discussion</button></p>
   ${DB.discussions.map(d=>`<article class="card" style="margin-bottom:14px"><h3>${esc(d.title)}</h3>
     <p class="muted">Par ${esc(d.author)} · ${esc(d.created)}</p><p>${esc(d.body)}</p>
@@ -332,7 +350,7 @@ function addComment(e,id){ e.preventDefault(); if(!requireUser()) return false;
 
 function viewDecisions(){
   return `<h2 class="section">Décisions participatives</h2>
-  <p class="lead">Une personne, une voix. Les résultats sont publics et transparents.</p>
+  <p class="lead">Consultation de démonstration sur cet appareil. Les réponses ne constituent pas une décision du collectif.</p>
   <p><button class="btn primary" onclick="newDecision()">+ Proposer un vote</button></p>
   ${DB.decisions.map(d=>{ const total=Object.values(d.votes).reduce((a,b)=>a+b,0);
     return `<article class="card" style="margin-bottom:14px"><h3>${esc(d.title)}</h3>
@@ -360,7 +378,7 @@ function viewHelp(){
   const card=h=>`<article class="card"><span class="tag ${h.kind==="offre"?"":"amber"}">${h.kind==="offre"?"🤝 Offre d'aide":"🙏 Demande d'aide"}</span>
     <h3>${esc(h.title)}</h3><p class="muted">${esc(h.author)} · ${esc(h.city)} · ${esc(h.created)}</p></article>`;
   return `<h2 class="section">Entraide &amp; collaboration</h2>
-  <p class="lead">Offrir un coup de main, demander de l'aide : la solidarité de proximité, sans intermédiaire.</p>
+  <p class="lead">Essai sur cet appareil. <a href="${GROUPES}?via=application#participer">Rejoindre un vrai groupe local</a>.</p>
   <p><button class="btn primary" onclick="newHelp()">+ Publier une offre / demande</button></p>
   <div class="grid">${DB.help.map(card).join("")}</div>`;
 }
@@ -415,7 +433,7 @@ function viewPrivacy(){
   <p>KARMA VILLAGE ne vend aucune donnée et n'affiche aucune publicité.</p>
   <p><strong>Mode local :</strong> vos données (profil, projets, votes) restent dans le navigateur de votre appareil. Vous pouvez les effacer à tout moment en supprimant votre compte ou les données du site.</p>
   <p><strong>Mode Supabase :</strong> les données sont hébergées sur l'infrastructure Supabase du projet (base PostgreSQL, règles d'accès RLS). Seules les informations de profil que vous publiez sont visibles des autres citoyens ; votre e-mail ne sert qu'à la connexion.</p>
-  <p>Vous disposez d'un droit d'accès, de rectification et d'effacement de vos données : utilisez « Mon profil » ou contactez l'équipe du village.</p></div>`;
+  <p>Vous disposez d'un droit d'accès, de rectification et d'effacement de vos données : utilisez « Mon profil » ou <a href="${GROUPES}confidentialite#contact">contactez la coordination</a>.</p></div>`;
 }
 
 /* ---------- Routeur ---------- */
@@ -438,15 +456,16 @@ if("serviceWorker" in navigator) navigator.serviceWorker.register("sw.js").catch
 async function syncFromSupabase(){
   if(!SUPABASE_ON) return;
   try{
-    const [{data:projects},{data:profiles},{data:discussions}] = await Promise.all([
+    const [{data:projects},{data:profiles},{data:discussions},{data:members}] = await Promise.all([
       sb.from("projects").select("*").order("created_at",{ascending:false}).limit(100),
       sb.from("profiles").select("*").limit(200),
-      sb.from("discussions").select("*").order("created_at",{ascending:false}).limit(50)
+      sb.from("discussions").select("*").order("created_at",{ascending:false}).limit(50),
+      sb.from("project_members").select("project_id,user_id").limit(1000)
     ]);
-    if(projects?.length) DB.projects = projects.map(p=>({id:p.id,title:p.title,cat:p.category,city:p.city,desc:p.description,skills:p.skills||[],team:[],votes:p.votes||0,author:p.author_name||"Citoyen",created:(p.created_at||"").slice(0,10),status:p.status||"En cours"}));
+    if(projects?.length) DB.projects = projects.map(p=>({id:p.id,title:p.title,cat:p.category,city:p.city,desc:p.description,skills:p.skills||[],team:(members||[]).filter(m=>m.project_id===p.id).map(m=>m.user_id),votes:p.votes||0,author:p.author_name||"Citoyen",created:(p.created_at||"").slice(0,10),status:p.status||"En cours"}));
     if(profiles?.length){ const keep=me(); DB.users=profiles.map(p=>({id:p.id,name:p.name,city:p.city,skills:p.skills||[],bio:p.bio})); if(keep && !DB.users.some(u=>u.id===keep.id)) DB.users.push(keep); }
     if(discussions?.length) DB.discussions = discussions.map(d=>({id:d.id,title:d.title,body:d.body,author:d.author_name||"Citoyen",created:(d.created_at||"").slice(0,10),comments:[]}));
-    save(); render();
+    save(); if(!document.activeElement?.matches("input,textarea,select")) render();
   }catch(e){ console.warn("Supabase sync:", e); }
 }
 refreshAuthBtn(); render(); syncFromSupabase();
