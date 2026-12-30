@@ -250,7 +250,7 @@ function viewHome(){
   <div class="row"><a class="btn" href="${GROUPES}cagnotte">Cagnotte en préparation</a><a class="btn" href="${GROUPES}partager">Inviter des voisins</a><a class="btn" href="#projets">Les projets</a></div>
   </section>
   <section class="card launch"><h2>La première rencontre</h2><p>Proposons une rencontre dès que cinq personnes du secteur ont confirmé, dont un relais local. Chacun apporte un besoin ou un savoir-faire. L’objectif est de réussir un échange et de vérifier ensemble son utilité.</p>
-  <div class="row"><a href="${GROUPES}?via=application#groupes">Voir les groupes locaux</a><a href="${GROUPES}confidentialite#contact">Écrire au collectif</a><a href="https://www.youtube.com/@KarmaVillageFrance">YouTube</a></div></section>
+  <div class="row"><a href="${GROUPES}?via=application#groupes">Voir les groupes locaux</a><a href="${GROUPES}confidentialite#contact">Écrire au collectif</a><a href="https://www.youtube.com/channel/UCo-n1hduBGRpGp8vkmh_zAQ">YouTube</a></div></section>
   <h2 class="section">Projets et pistes de départ</h2><p class="lead">Rejoignez une équipe ou proposez votre idée : l'IA de coordination aide à trouver les bonnes compétences et les prochaines étapes.</p>
   <div class="grid">${DB.projects.slice(0,6).map(projectCard).join("")}</div>
   <details class="launch"><summary>Mon jeu et mes contributions sur cet appareil</summary>${gamePanel()}</details>`;
